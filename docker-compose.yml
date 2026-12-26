@@ -1,0 +1,81 @@
+# Pricora Full-Stack Docker Compose Blueprint
+# Run frontend immediately:   docker compose up --build frontend
+# Run full Phase 2 stack:     docker compose --profile full up -d --build
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["full"]
+    environment:
+      POSTGRES_DB: pricora
+      POSTGRES_USER: pricora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pricora"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["full"]
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    # Replace image with ./backend build once Spring Boot service is provisioned
+    image: eclipse-temurin:21-jre-alpine
+    profiles: ["full"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/pricora
+      SPRING_DATASOURCE_USERNAME: pricora
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+      SPRING_DATA_REDIS_HOST: redis
+      JWT_SECRET: ${JWT_SECRET:-replace_with_32_byte_secret}
+    ports:
+      - "8081:8080"
+    command: ["sh", "-c", "echo 'Mount Spring Boot JAR at /app/app.jar to start API' && tail -f /dev/null"]
+
+  collector:
+    # Replace image with ./collector build once Python adapters are provisioned
+    image: python:3.12-slim
+    profiles: ["full"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://pricora:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/pricora
+      REDIS_URL: redis://redis:6379/0
+      CRAWLER_USER_AGENT: "PricoraBot/1.0 (+https://pricora.lk/legal/takedown)"
+    command: ["sh", "-c", "echo 'Mount Python collector service at /app to start scheduled feeds' && tail -f /dev/null"]
+
+volumes:
+  pg_data:
+  redis_data:
